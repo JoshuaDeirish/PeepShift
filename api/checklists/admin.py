@@ -48,15 +48,36 @@ class TemplateVersionAdmin(admin.ModelAdmin):
         return super().has_change_permission(request, obj)
 
 
-class ItemCompletionInline(admin.TabularInline):
+class ReadOnlyAdminMixin:
+    """Sign-offs are evidence: viewable in the admin, never editable."""
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class ItemCompletionInline(ReadOnlyAdminMixin, admin.TabularInline):
     model = ItemCompletion
     extra = 0
-    fields = ("item", "completed_by", "completed_at", "note")
-    readonly_fields = ("completed_at",)
+    fields = (
+        "item",
+        "completed_by",
+        "completed_at",
+        "uncompleted_by",
+        "uncompleted_at",
+        "note",
+    )
+    # completed_at is auto-set, so the form errors unless it is listed as read-only.
+    readonly_fields = fields
 
 
 @admin.register(ChecklistRun)
-class ChecklistRunAdmin(admin.ModelAdmin):
+class ChecklistRunAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     list_display = ("station", "business_date", "version", "signed_off_at", "signed_off_by")
     list_filter = ("station", "business_date", "signed_off_at")
     date_hierarchy = "business_date"
@@ -64,7 +85,13 @@ class ChecklistRunAdmin(admin.ModelAdmin):
 
 
 @admin.register(ItemCompletion)
-class ItemCompletionAdmin(admin.ModelAdmin):
-    list_display = ("item", "run", "completed_by", "completed_at")
+class ItemCompletionAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = (
+        "item",
+        "run",
+        "completed_by",
+        "completed_at",
+        "uncompleted_by",
+        "uncompleted_at",
+    )
     list_filter = ("completed_by", "completed_at")
-    readonly_fields = ("completed_at",)

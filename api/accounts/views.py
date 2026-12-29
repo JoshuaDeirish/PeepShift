@@ -1,17 +1,36 @@
 from django.contrib.auth import get_user_model
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.authtoken.models import Token
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework.generics import CreateAPIView, ListAPIView, get_object_or_404
+from .models import UserRole
 from .permissions import IsManagerOrAdmin, PinIsCurrent
 from .serializers import UserCreateSerializer
 from .utils import generate_initial_pin
 from .serializers import ChangePinSerializer, LoginSerializer, UserSerializer
 
 User = get_user_model()
+
+
+def users_sharing_a_location_with(actor):
+    location_ids = actor.location_links.values_list("location_id", flat=True)
+    return User.objects.filter(
+        location_links__location_id__in=location_ids
+    ).distinct()
+
+
+def get_manageable_user(actor, pk):
+    user = get_object_or_404(users_sharing_a_location_with(actor), pk=pk)
+    if actor.role != UserRole.ADMIN and user.role in (
+        UserRole.MANAGER,
+        UserRole.ADMIN,
+    ):
+        raise PermissionDenied("Only an admin can manage managers and admins.")
+    return user
 
 
 class LoginView(APIView):
@@ -77,13 +96,8 @@ class UserListView(ListAPIView):
     permission_classes = [IsAuthenticated, PinIsCurrent, IsManagerOrAdmin]
 
     def get_queryset(self):
-        location_ids = self.request.user.location_links.values_list(
-            "location_id", flat=True
-        )
-        return (
-            User.objects.filter(location_links__location_id__in=location_ids)
-            .distinct()
-            .prefetch_related("location_links__location")
+        return users_sharing_a_location_with(self.request.user).prefetch_related(
+            "location_links__location"
         )
 
 
@@ -91,14 +105,13 @@ class UserDeactivateView(APIView):
     permission_classes = [IsAuthenticated, PinIsCurrent, IsManagerOrAdmin]
 
     def post(self, request, pk):
-        user = get_object_or_404(User, pk=pk)
-
-        if user == request.user:
+        if pk == request.user.pk:
             return Response(
                 {"detail": "You cannot deactivate yourself."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        user = get_manageable_user(request.user, pk)
         user.is_active = False
         user.save(update_fields=["is_active"])
         Token.objects.filter(user=user).delete()
@@ -110,7 +123,7 @@ class UserResetPinView(APIView):
     permission_classes = [IsAuthenticated, PinIsCurrent, IsManagerOrAdmin]
 
     def post(self, request, pk):
-        user = get_object_or_404(User, pk=pk)
+        user = get_manageable_user(request.user, pk)
 
         pin = generate_initial_pin(user.first_name, user.last_name, user.phone)
         user.set_password(pin)

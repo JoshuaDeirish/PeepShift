@@ -113,7 +113,7 @@ class UserSerializer(serializers.ModelSerializer):
 
 class UserCreateSerializer(serializers.ModelSerializer):
     phone = serializers.CharField()
-    initial_pin = serializers.CharField(write_only=True)
+    initial_pin = serializers.CharField(read_only=True)
 
     class Meta:
         model = User
@@ -177,7 +177,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
             password=pin,
             first_name=validated_data.get("first_name", ""),
             last_name=validated_data.get("last_name", ""),
-            role=validated_data["role"],
+            role=validated_data.get("role", UserRole.STAFF),
             must_change_pin=True,
         )
 

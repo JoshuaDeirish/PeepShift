@@ -1,5 +1,7 @@
 from django.db import models
 from django.conf import settings
+
+from core.utils import business_date_for
 # Create your models here.
 
 class Station(models.Model):
@@ -100,13 +102,15 @@ class ChecklistRun(models.Model):
         blank=True,
         related_name="signed_off_runs",
     )
+    # Required at sign-off when items are still unchecked.
+    signoff_note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ("-business_date",)
         constraints = [
             models.UniqueConstraint(
-                fields=("version", "station", "business_date"),
+                fields=("station", "business_date"),
                 name="unique_run_per_station_per_day",
             )
         ]
@@ -114,6 +118,12 @@ class ChecklistRun(models.Model):
     @property
     def is_signed_off(self):
         return self.signed_off_at is not None
+
+    @property
+    def is_open(self):
+        return not self.is_signed_off and self.business_date == business_date_for(
+            self.station.location
+        )
 
     def __str__(self):
         return f"{self.station} — {self.business_date}"
@@ -130,13 +140,24 @@ class ItemCompletion(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="completions"
     )
     completed_at = models.DateTimeField(auto_now_add=True)
+    # Unchecking fills these in; the row is never deleted. Re-checking adds a new row.
+    uncompleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="uncompletions",
+    )
+    uncompleted_at = models.DateTimeField(null=True, blank=True)
     note = models.TextField(blank=True)
 
     class Meta:
         ordering = ("item__order",)
         constraints = [
             models.UniqueConstraint(
-                fields=("run", "item"), name="unique_completion_per_item_per_run"
+                fields=("run", "item"),
+                condition=models.Q(uncompleted_at__isnull=True),
+                name="unique_active_completion_per_item_per_run",
             )
         ]
 

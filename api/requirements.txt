@@ -1,1 +1,7 @@
-Django, djangorestframework, psycopg (the v3 driver, not psycopg2), django-environ, and gunicorn
+Django==6.1.1
+djangorestframework==3.18.1
+django-environ==0.14.0
+django-phonenumber-field==8.5.0
+phonenumbers==9.0.39
+psycopg[binary]==3.3.5
+gunicorn==26.2.0

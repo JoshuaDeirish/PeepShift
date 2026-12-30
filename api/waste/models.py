@@ -36,6 +36,8 @@ class WasteEntry(models.Model):
         WasteItem, on_delete=models.PROTECT, related_name="entries"
     )
     quantity = models.DecimalField(max_digits=8, decimal_places=2)
+    # Copied from the item: changing an item's unit must not rewrite past entries.
+    unit = models.CharField(max_length=50, editable=False)
     reason = models.CharField(
         max_length=32, choices=WasteReason.choices, default=WasteReason.OTHER
     )
@@ -48,6 +50,23 @@ class WasteEntry(models.Model):
     )
     recorded_at = models.DateTimeField(auto_now_add=True)
     note = models.TextField(blank=True)
+    # Set when an entry is corrected or removed; the row is never deleted.
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="voided_waste_entries",
+    )
+    voided_at = models.DateTimeField(null=True, blank=True)
+    # The voided entry this one replaces.
+    corrects = models.OneToOneField(
+        "self",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="correction",
+    )
 
     class Meta:
         ordering = ("-business_date", "-recorded_at")
@@ -56,4 +75,4 @@ class WasteEntry(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.quantity} {self.item.unit} {self.item.name}"
+        return f"{self.quantity} {self.unit} {self.item.name}"

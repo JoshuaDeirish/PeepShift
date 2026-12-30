@@ -23,4 +23,5 @@ urlpatterns = [
     path("api/", include("accounts.urls")),
     path("api/", include("checklists.urls")),
     path("api/", include("temperatures.urls")),
+    path("api/", include("waste.urls")),
 ]

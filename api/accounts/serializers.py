@@ -3,8 +3,8 @@ from django.contrib.auth import authenticate
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from core.models import Location, UserLocation
-from .models import UserRole
-from .utils import generate_initial_pin, normalize_phone
+from .models import Tablet, UserRole
+from .utils import generate_initial_pin, login_phone, normalize_phone
 
 User = get_user_model()
 
@@ -15,30 +15,33 @@ def pin_spellings(pin):
 
 
 class LoginSerializer(serializers.Serializer):
-      phone = serializers.CharField()
+      """Sign in with a phone number, or with a name picked on a shared tablet."""
+
+      phone = serializers.CharField(required=False)
       pin = serializers.CharField(write_only=True)
 
       default_error_messages = {
             "invalid_credentials": "Invalid phone number or pin.",
+            "wrong_pin": "That PIN is not right.",
       }
 
-      def validate_phone(self, value):
-        phone = normalize_phone(value)
-        if phone is None:
-            self.fail("invalid_credentials")
-        return phone
-
       def validate(self, attrs):
+        request = self.context["request"]
+        error = "wrong_pin" if "user" in request.data else "invalid_credentials"
+        phone = login_phone(request)
+        if phone is None:
+            self.fail(error)
+
         for pin in pin_spellings(attrs["pin"]):
             user = authenticate(
-                request=self.context.get("request"),
-                username=attrs["phone"],
+                request=request,
+                username=phone,
                 password=pin,
             )
             if user is not None:
                 break
         else:
-            self.fail("invalid_credentials")
+            self.fail(error)
 
         attrs["user"] = user
         return attrs
@@ -128,7 +131,21 @@ class OwnLocationField(serializers.PrimaryKeyRelatedField):
         return Location.objects.filter(user_links__user=self.context["request"].user)
 
 
-class UserCreateSerializer(serializers.ModelSerializer):
+class DefaultsToOnlyLocation:
+    """`location` can be left out by someone who has just one."""
+
+    def validate(self, attrs):
+        if "location" not in attrs:
+            locations = list(self.fields["location"].get_queryset()[:2])
+            if not locations:
+                raise serializers.ValidationError("You are not assigned to a location.")
+            if len(locations) > 1:
+                raise serializers.ValidationError({"location": "Choose a location."})
+            attrs["location"] = locations[0]
+        return attrs
+
+
+class UserCreateSerializer(DefaultsToOnlyLocation, serializers.ModelSerializer):
     phone = serializers.CharField()
     initial_pin = serializers.CharField(read_only=True)
     location = OwnLocationField(write_only=True, required=False)
@@ -168,18 +185,6 @@ class UserCreateSerializer(serializers.ModelSerializer):
             )
         return value
 
-    def validate(self, attrs):
-        if "location" not in attrs:
-            locations = list(self.fields["location"].get_queryset()[:2])
-            if not locations:
-                raise serializers.ValidationError("You are not assigned to a location.")
-            if len(locations) > 1:
-                raise serializers.ValidationError(
-                    {"location": "Choose which location this person works at."}
-                )
-            attrs["location"] = locations[0]
-        return attrs
-
     @transaction.atomic
     def create(self, validated_data):
         pin = generate_initial_pin(
@@ -203,3 +208,22 @@ class UserCreateSerializer(serializers.ModelSerializer):
 
         user.initial_pin = pin
         return user
+
+
+class TabletSerializer(DefaultsToOnlyLocation, serializers.ModelSerializer):
+    location = OwnLocationField(write_only=True, required=False)
+    location_name = serializers.CharField(source="location.name", read_only=True)
+    set_up_by = UserNameSerializer(read_only=True)
+
+    class Meta:
+        model = Tablet
+        fields = ("id", "name", "location", "location_name", "set_up_by", "created_at")
+
+    def create(self, validated_data):
+        key = Tablet.new_key()
+        user = self.context["request"].user
+        tablet = Tablet.objects.create(
+            **validated_data, key_hash=Tablet.hash_key(key), set_up_by=user, last_user=user
+        )
+        tablet.key = key
+        return tablet

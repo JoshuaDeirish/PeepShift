@@ -5,9 +5,10 @@ from django.core.exceptions import ValidationError
 from django.forms.models import BaseInlineFormSet
 from rest_framework.authtoken.models import Token
 
+from core.admin import ReadOnlyAdminMixin
 from core.models import UserLocation
 
-from .models import User
+from .models import Tablet, User
 
 
 class SignOutOnPasswordChangeForm(AdminPasswordChangeForm):
@@ -88,3 +89,10 @@ class CustomUserAdmin(UserAdmin):
         if "is_active" in form.changed_data:
             Token.objects.filter(user=obj).delete()
 
+
+@admin.register(Tablet)
+class TabletAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = ("name", "location", "last_user", "created_at", "turned_off_at")
+    list_filter = ("location",)
+    list_select_related = ("location", "last_user")
+    exclude = ("key_hash",)

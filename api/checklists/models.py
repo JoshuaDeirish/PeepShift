@@ -69,6 +69,18 @@ class TemplateVersion(models.Model):
         return f"{self.template.name} v{self.version_number}"
 
 
+def latest_published_versions():
+    """Each template's newest published version."""
+    newest = (
+        TemplateVersion.objects.filter(
+            template=models.OuterRef("template"), published_at__isnull=False
+        )
+        .order_by("-version_number")
+        .values("pk")[:1]
+    )
+    return TemplateVersion.objects.filter(pk=models.Subquery(newest))
+
+
 class TemplateItem(models.Model):
     version = models.ForeignKey(
         TemplateVersion, on_delete=models.CASCADE, related_name="items"

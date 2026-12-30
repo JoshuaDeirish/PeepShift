@@ -1,4 +1,3 @@
-from django.db.models import OuterRef, Subquery
 from rest_framework import serializers
 
 from accounts.serializers import UserNameSerializer
@@ -11,6 +10,7 @@ from .models import (
     Station,
     TemplateItem,
     TemplateVersion,
+    latest_published_versions,
 )
 
 
@@ -44,6 +44,8 @@ class TemplateVersionSerializer(serializers.ModelSerializer):
 
 
 class ChecklistTemplateSerializer(serializers.ModelSerializer):
+    """Needs `published_versions` prefetched: the latest published one, if any."""
+
     published_version = serializers.SerializerMethodField()
 
     class Meta:
@@ -51,14 +53,9 @@ class ChecklistTemplateSerializer(serializers.ModelSerializer):
         fields = ("id", "name", "published_version")
 
     def get_published_version(self, obj):
-        version = (
-            obj.versions.filter(published_at__isnull=False)
-            .order_by("-version_number")
-            .first()
-        )
-        if version is None:
-            return None
-        return TemplateVersionSerializer(version).data
+        for version in obj.published_versions:
+            return TemplateVersionSerializer(version).data
+        return None
 
 
 class ChecklistStartRunSerializer(serializers.Serializer):
@@ -75,16 +72,9 @@ class ChecklistStartRunSerializer(serializers.Serializer):
         if run is not None:
             return run, False
 
-        latest_published = (
-            TemplateVersion.objects.filter(
-                template=OuterRef("template"), published_at__isnull=False
-            )
-            .order_by("-version_number")
-            .values("pk")[:1]
-        )
         version = (
-            TemplateVersion.objects.filter(
-                pk=Subquery(latest_published),
+            latest_published_versions()
+            .filter(
                 template__location=station.location,
                 template__is_active=True,
                 items__station=station,

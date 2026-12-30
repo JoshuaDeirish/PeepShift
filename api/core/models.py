@@ -1,5 +1,14 @@
+from zoneinfo import available_timezones
+
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator
 from django.db import models
+
+
+def validate_timezone(value):
+    if value not in available_timezones():
+        raise ValidationError("Use a full timezone name, such as America/Toronto.")
 
 
 class Organization(models.Model):
@@ -22,10 +31,14 @@ class Location(models.Model):
     )
     name = models.CharField(max_length=100)
     address = models.CharField(max_length=255, blank=True)
-    timezone = models.CharField(max_length=64, default="America/Toronto")
+    timezone = models.CharField(
+        max_length=64, default="America/Toronto", validators=[validate_timezone]
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
-    business_day_cutoff_hour = models.PositiveSmallIntegerField(default=4)
+    business_day_cutoff_hour = models.PositiveSmallIntegerField(
+        default=4, validators=[MaxValueValidator(23)]
+    )
 
     class Meta:
         ordering = ("name",)

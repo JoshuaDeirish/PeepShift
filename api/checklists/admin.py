@@ -1,4 +1,6 @@
 from django.contrib import admin
+from django.db import transaction
+from django.db.models import Max
 
 from core.admin import ReadOnlyAdminMixin
 
@@ -39,6 +41,23 @@ class TemplateVersionAdmin(admin.ModelAdmin):
     list_filter = ("template", "published_at")
     inlines = [TemplateItemInline]
     readonly_fields = ("created_at",)
+    actions = ["copy_to_new_draft"]
+
+    @admin.action(description="Copy to a new draft", permissions=["add"])
+    @transaction.atomic
+    def copy_to_new_draft(self, request, queryset):
+        for version in queryset:
+            siblings = version.template.versions
+            draft = siblings.create(
+                version_number=siblings.aggregate(n=Max("version_number"))["n"] + 1
+            )
+            TemplateItem.objects.bulk_create(
+                TemplateItem(
+                    version=draft, station=item.station, text=item.text, order=item.order
+                )
+                for item in version.items.select_related("station")
+            )
+            self.message_user(request, f"Created draft {draft}.")
 
     def get_readonly_fields(self, request, obj=None):
         if obj and obj.is_published:

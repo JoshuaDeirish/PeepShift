@@ -2,6 +2,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -223,3 +224,9 @@ class TemperatureTests(APITestCase):
         for path in (f"{base}/add/", f"{base}/{pk}/change/", f"{base}/{pk}/delete/"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.post(path, {"post": "yes"}).status_code, 403)
+
+    def test_limits_the_wrong_way_round_are_refused_in_the_admin(self):
+        self.fridge.full_clean()
+        self.fridge.min_temp = 5
+        with self.assertRaises(ValidationError):
+            self.fridge.full_clean()

@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 
 
@@ -29,6 +30,13 @@ class Equipment(models.Model):
                 fields=("location", "name"), name="unique_equipment_per_location"
             )
         ]
+
+    def clean(self):
+        # Either is None when its own field was already invalid.
+        if None not in (self.min_temp, self.max_temp) and self.min_temp > self.max_temp:
+            raise ValidationError(
+                {"max_temp": "The highest temperature can't be below the lowest."}
+            )
 
     def is_out_of_range(self, temperature):
         return not self.min_temp <= temperature <= self.max_temp

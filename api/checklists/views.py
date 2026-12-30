@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -14,7 +15,12 @@ from accounts.permissions import (
     PinIsCurrent,
 )
 
-from .models import ChecklistRun, ChecklistTemplate, Station
+from .models import (
+    ChecklistRun,
+    ChecklistTemplate,
+    Station,
+    latest_published_versions,
+)
 from .serializers import (
     ChecklistRunSerializer,
     ChecklistStartRunSerializer,
@@ -41,7 +47,15 @@ class ChecklistTemplateViewSet(ReadOnlyModelViewSet):
             ChecklistTemplate.objects.filter(
                 location_id__in=location_ids, is_active=True
             )
-            .prefetch_related("versions__items__station")
+            .prefetch_related(
+                Prefetch(
+                    "versions",
+                    queryset=latest_published_versions().prefetch_related(
+                        "items__station"
+                    ),
+                    to_attr="published_versions",
+                )
+            )
         )
 
 

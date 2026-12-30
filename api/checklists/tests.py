@@ -372,3 +372,46 @@ class SignOffTests(RunTestCase):
         run.save()
         self.assertEqual(self.sign_off(signoff_note="Late").status_code, 409)
         self.assert_not_signed_off()
+
+
+class TemplateTests(RunTestCase):
+    def test_list_shows_only_the_latest_published_version(self):
+        self.publish(1, self.grill)
+        self.publish(2, self.grill, self.fry)
+        TemplateVersion.objects.create(template=self.template, version_number=3)
+        ChecklistTemplate.objects.create(location=self.location, name="Draft only")
+        closing, draft_only = self.client.get("/api/templates/").data
+        self.assertEqual(closing["published_version"]["version_number"], 2)
+        self.assertEqual(len(closing["published_version"]["items"]), 2)
+        self.assertIsNone(draft_only["published_version"])
+
+    def test_list_queries_do_not_grow(self):
+        self.publish(1, self.grill)
+        with self.assertNumQueries(4):
+            self.client.get("/api/templates/")
+        for number in range(3):
+            self.template = ChecklistTemplate.objects.create(
+                location=self.location, name=f"List {number}"
+            )
+            self.publish(1, self.grill, self.fry)
+        with self.assertNumQueries(4):
+            self.client.get("/api/templates/")
+
+    def test_admin_copies_a_published_version_to_a_draft(self):
+        original = self.publish(1, self.grill, self.fry)
+        self.client.force_authenticate(None)
+        self.client.force_login(
+            User.objects.create_superuser(phone="+16476852752", password="493817")
+        )
+        path = "/admin/checklists/templateversion/"
+        response = self.client.post(
+            path, {"action": "copy_to_new_draft", "_selected_action": [original.pk]}
+        )
+        self.assertEqual(response.status_code, 302)
+        draft = TemplateVersion.objects.get(version_number=2)
+        self.assertFalse(draft.is_published)
+        fields = ("station", "text", "order")
+        self.assertEqual(
+            list(draft.items.values_list(*fields)), list(original.items.values_list(*fields))
+        )
+        self.assertEqual(self.client.get(f"{path}{draft.pk}/change/").status_code, 200)

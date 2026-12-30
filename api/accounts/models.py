@@ -37,6 +37,9 @@ class UserManager(BaseUserManager):
 class User(AbstractUser):
     username = None
     phone = PhoneNumberField(unique=True)
+    # Required: a sign-off by someone with no name is worthless.
+    first_name = models.CharField("first name", max_length=150)
+    last_name = models.CharField("last name", max_length=150)
     must_change_pin = models.BooleanField(default=True)
     role = models.CharField(
         max_length=32, choices=UserRole.choices, default=UserRole.STAFF
@@ -44,7 +47,7 @@ class User(AbstractUser):
     objects = UserManager()
 
     USERNAME_FIELD = "phone"
-    REQUIRED_FIELDS = []
+    REQUIRED_FIELDS = ["first_name", "last_name"]
 
     def __str__(self):
         return str(self.phone)

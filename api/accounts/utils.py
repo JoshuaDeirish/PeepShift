@@ -1,5 +1,18 @@
 import secrets
 
+import phonenumbers
+
+
+def normalize_phone(value):
+    """Return the number as E.164, or None if it isn't a valid phone number."""
+    try:
+        parsed = phonenumbers.parse(value, "CA")
+    except phonenumbers.NumberParseException:
+        return None
+    if not phonenumbers.is_valid_number(parsed):
+        return None
+    return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+
 
 def generate_initial_pin(first_name, last_name, phone):
     digits = "".join(c for c in str(phone) if c.isdigit())

@@ -1,12 +1,18 @@
 from rest_framework import serializers
-import phonenumbers
 from django.contrib.auth import authenticate
 from django.contrib.auth import get_user_model
-from core.models import UserLocation
+from django.db import transaction
+from core.models import Location, UserLocation
 from .models import UserRole
-from .utils import generate_initial_pin
+from .utils import generate_initial_pin, normalize_phone
 
 User = get_user_model()
+
+
+def pin_spellings(pin):
+    """Starting PINs contain capital initials, which people type in lowercase."""
+    return dict.fromkeys((pin, pin.upper()))
+
 
 class LoginSerializer(serializers.Serializer):
       phone = serializers.CharField()
@@ -17,26 +23,21 @@ class LoginSerializer(serializers.Serializer):
       }
 
       def validate_phone(self, value):
-        try:
-            parsed = phonenumbers.parse(value, "CA")
-        except phonenumbers.NumberParseException:
+        phone = normalize_phone(value)
+        if phone is None:
             self.fail("invalid_credentials")
-
-        if not phonenumbers.is_valid_number(parsed):
-            self.fail("invalid_credentials")
-
-        return phonenumbers.format_number(
-            parsed, phonenumbers.PhoneNumberFormat.E164
-        )
+        return phone
 
       def validate(self, attrs):
-        user = authenticate(
-            request=self.context.get("request"),
-            username=attrs["phone"],
-            password=attrs["pin"],
-        )
-
-        if user is None:
+        for pin in pin_spellings(attrs["pin"]):
+            user = authenticate(
+                request=self.context.get("request"),
+                username=attrs["phone"],
+                password=pin,
+            )
+            if user is not None:
+                break
+        else:
             self.fail("invalid_credentials")
 
         attrs["user"] = user
@@ -50,7 +51,7 @@ class ChangePinSerializer(serializers.Serializer):
 
     def validate_current_pin(self, value):
         user = self.context["request"].user
-        if not user.check_password(value):
+        if not any(user.check_password(pin) for pin in pin_spellings(value)):
             raise serializers.ValidationError("Current PIN is incorrect.")
         return value
 
@@ -105,6 +106,7 @@ class UserSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "role",
+            "is_active",
             "must_change_pin",
             "locations",
         )
@@ -119,9 +121,17 @@ class UserSerializer(serializers.ModelSerializer):
             for link in obj.location_links.select_related("location")
         ]
 
+class OwnLocationField(serializers.PrimaryKeyRelatedField):
+    """Only the creator's own locations can be chosen."""
+
+    def get_queryset(self):
+        return Location.objects.filter(user_links__user=self.context["request"].user)
+
+
 class UserCreateSerializer(serializers.ModelSerializer):
     phone = serializers.CharField()
     initial_pin = serializers.CharField(read_only=True)
+    location = OwnLocationField(write_only=True, required=False)
 
     class Meta:
         model = User
@@ -132,20 +142,13 @@ class UserCreateSerializer(serializers.ModelSerializer):
             "last_name",
             "initial_pin",
             "role",
+            "location",
         )
 
     def validate_phone(self, value):
-        try:
-            parsed = phonenumbers.parse(value, "CA")
-        except phonenumbers.NumberParseException:
+        normalized = normalize_phone(value)
+        if normalized is None:
             raise serializers.ValidationError("Enter a valid phone number.")
-
-        if not phonenumbers.is_valid_number(parsed):
-            raise serializers.ValidationError("Enter a valid phone number.")
-
-        normalized = phonenumbers.format_number(
-            parsed, phonenumbers.PhoneNumberFormat.E164
-        )
 
         if User.objects.filter(phone=normalized).exists():
             raise serializers.ValidationError(
@@ -165,32 +168,37 @@ class UserCreateSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate(self, attrs):
+        if "location" not in attrs:
+            locations = list(self.fields["location"].get_queryset()[:2])
+            if not locations:
+                raise serializers.ValidationError("You are not assigned to a location.")
+            if len(locations) > 1:
+                raise serializers.ValidationError(
+                    {"location": "Choose which location this person works at."}
+                )
+            attrs["location"] = locations[0]
+        return attrs
+
+    @transaction.atomic
     def create(self, validated_data):
-        creator = self.context["request"].user
-
-        link = creator.location_links.filter(is_primary=True).first()
-        if link is None:
-            raise serializers.ValidationError(
-                "You are not assigned to a location."
-            )
-
         pin = generate_initial_pin(
-            validated_data.get("first_name", ""),
-            validated_data.get("last_name", ""),
+            validated_data["first_name"],
+            validated_data["last_name"],
             validated_data["phone"],
         )
 
         user = User.objects.create_user(
             phone=validated_data["phone"],
             password=pin,
-            first_name=validated_data.get("first_name", ""),
-            last_name=validated_data.get("last_name", ""),
+            first_name=validated_data["first_name"],
+            last_name=validated_data["last_name"],
             role=validated_data.get("role", UserRole.STAFF),
             must_change_pin=True,
         )
 
         UserLocation.objects.create(
-            user=user, location=link.location, is_primary=True
+            user=user, location=validated_data["location"], is_primary=True
         )
 
         user.initial_pin = pin

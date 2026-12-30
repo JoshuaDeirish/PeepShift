@@ -10,6 +10,7 @@ from rest_framework.generics import CreateAPIView, ListAPIView, get_object_or_40
 from .models import UserRole
 from .permissions import IsManagerOrAdmin, PinIsCurrent
 from .serializers import UserCreateSerializer
+from .throttles import LoginPhoneThrottle
 from .utils import generate_initial_pin
 from .serializers import ChangePinSerializer, LoginSerializer, UserSerializer
 
@@ -35,7 +36,7 @@ def get_manageable_user(actor, pk):
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [ScopedRateThrottle, LoginPhoneThrottle]
     throttle_scope = "login"
 
     def post(self, request):
@@ -57,6 +58,8 @@ class LoginView(APIView):
 
 
 class LogoutView(APIView):
+    permission_classes = [IsAuthenticated]
+
     def post(self, request):
         Token.objects.filter(user=request.user).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

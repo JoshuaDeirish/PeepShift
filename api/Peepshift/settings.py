@@ -15,7 +15,8 @@ import os
 import environ
 
 env = environ.Env(
-      DEBUG=(bool, False)
+      DEBUG=(bool, False),
+      NUM_PROXIES=(int, 0),
 )
 
 
@@ -44,8 +45,21 @@ REST_FRAMEWORK = {
     "rest_framework.throttling.ScopedRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
-    "login": "5/min",
+    # Per address: high, because a whole restaurant shares one.
+    "login": "30/min",
+    "login_phone": "5/min",
     },
+    # Proxies in front of the app. Wrong values let callers fake their address (too
+    # high) or make everyone share one (too low).
+    "NUM_PROXIES": env("NUM_PROXIES"),
+}
+# In the database so every server process shares the login limits.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "django_cache",
+        "OPTIONS": {"MAX_ENTRIES": 10000},
+    }
 }
 INSTALLED_APPS = [
     "django.contrib.admin",

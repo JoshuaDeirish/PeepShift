@@ -1,4 +1,6 @@
 from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.authtoken.models import Token
@@ -6,12 +8,12 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
-from rest_framework.generics import CreateAPIView, ListAPIView, get_object_or_404
-from .models import UserRole
-from .permissions import IsManagerOrAdmin, PinIsCurrent
-from .serializers import UserCreateSerializer
+from rest_framework.generics import CreateAPIView, ListAPIView, ListCreateAPIView, get_object_or_404
+from .models import Tablet, UserRole
+from .permissions import HasTabletKey, IsManagerOrAdmin, PinIsCurrent
+from .serializers import TabletSerializer, UserCreateSerializer, UserNameSerializer
 from .throttles import LoginPhoneThrottle
-from .utils import generate_initial_pin
+from .utils import generate_initial_pin, people_at, tablet_for
 from .serializers import ChangePinSerializer, LoginSerializer, UserSerializer
 
 User = get_user_model()
@@ -40,13 +42,28 @@ class LoginView(APIView):
     throttle_scope = "login"
 
     def post(self, request):
+        by_name = isinstance(request.data, dict) and "user" in request.data
+        tablet = tablet_for(request) if by_name else None
+        if by_name and tablet is None:
+            raise PermissionDenied(HasTabletKey.message)
+
         serializer = LoginSerializer(
             data=request.data, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
 
         user = serializer.validated_data["user"]
-        token, _ = Token.objects.get_or_create(user=user)
+        with transaction.atomic():
+            if by_name:
+                # Locked so a tablet being turned off can't hand out one last login.
+                tablet = get_object_or_404(
+                    Tablet.objects.select_for_update(), pk=tablet.pk
+                )
+                if tablet.turned_off_at:
+                    raise PermissionDenied(HasTabletKey.message)
+                tablet.last_user = user
+                tablet.save(update_fields=["last_user"])
+            token, _ = Token.objects.get_or_create(user=user)
 
         return Response(
             {
@@ -135,3 +152,57 @@ class UserResetPinView(APIView):
         Token.objects.filter(user=user).delete()
 
         return Response({"initial_pin": pin}, status=status.HTTP_200_OK)
+
+
+class TabletListCreateView(ListCreateAPIView):
+    serializer_class = TabletSerializer
+    permission_classes = [IsAuthenticated, PinIsCurrent, IsManagerOrAdmin]
+
+    def get_queryset(self):
+        return Tablet.objects.filter(
+            turned_off_at=None, location__user_links__user=self.request.user
+        ).select_related("location", "set_up_by")
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        tablet = serializer.save()
+        # The only time the key is ever shown.
+        return Response(
+            {**serializer.data, "key": tablet.key}, status=status.HTTP_201_CREATED
+        )
+
+
+class TabletTurnOffView(APIView):
+    permission_classes = [IsAuthenticated, PinIsCurrent, IsManagerOrAdmin]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        tablet = get_object_or_404(
+            Tablet.objects.select_for_update(of=("self",)).filter(
+                location__user_links__user=request.user
+            ),
+            pk=pk,
+        )
+        if tablet.turned_off_at is None:
+            tablet.turned_off_at = timezone.now()
+            tablet.turned_off_by = request.user
+            tablet.save(update_fields=["turned_off_at", "turned_off_by"])
+            Token.objects.filter(user_id=tablet.last_user_id).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class TabletPeopleView(APIView):
+    """The names to pick from on a shared tablet. The tablet's key is the login."""
+
+    authentication_classes = []
+    permission_classes = [HasTabletKey]
+
+    def get(self, request):
+        location = request.tablet.location
+        return Response(
+            {
+                "location": location.name,
+                "people": UserNameSerializer(people_at(location), many=True).data,
+            }
+        )

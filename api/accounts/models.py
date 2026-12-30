@@ -1,3 +1,7 @@
+import hashlib
+import secrets
+
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 from phonenumber_field.modelfields import PhoneNumberField
@@ -51,3 +55,43 @@ class User(AbstractUser):
 
     def __str__(self):
         return str(self.phone)
+
+
+class Tablet(models.Model):
+    """A shared tablet. Its key opens the list of names at one location, nothing else."""
+
+    location = models.ForeignKey(
+        "core.Location", on_delete=models.PROTECT, related_name="tablets"
+    )
+    name = models.CharField(max_length=100)
+    key_hash = models.CharField(max_length=64, unique=True, editable=False)
+    set_up_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    last_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    turned_off_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    turned_off_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("name", "id")
+
+    def __str__(self):
+        return f"{self.name} @ {self.location}"
+
+    @staticmethod
+    def new_key():
+        return secrets.token_urlsafe(32)
+
+    @staticmethod
+    def hash_key(key):
+        # A fast hash is enough: the key is long and random, unlike a PIN.
+        return hashlib.sha256(key.encode()).hexdigest()

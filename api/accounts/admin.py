@@ -1,11 +1,20 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
+
+from core.models import UserLocation
+
 from .models import User
+
+
+class UserLocationInline(admin.TabularInline):
+    model = UserLocation
+    extra = 0
 
 
 @admin.register(User)
 class CustomUserAdmin(UserAdmin):
     model = User
+    inlines = [UserLocationInline]
 
     list_display = ("phone", "first_name", "last_name", "role", "is_staff", "is_active")
     list_filter = ("is_staff", "is_superuser", "is_active", "groups", "role")

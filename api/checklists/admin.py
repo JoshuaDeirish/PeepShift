@@ -1,4 +1,7 @@
 from django.contrib import admin
+
+from core.admin import ReadOnlyAdminMixin
+
 from .models import (
     Station,
     ChecklistTemplate,
@@ -46,19 +49,6 @@ class TemplateVersionAdmin(admin.ModelAdmin):
         if obj and obj.is_published:
             return False
         return super().has_change_permission(request, obj)
-
-
-class ReadOnlyAdminMixin:
-    """Sign-offs are evidence: viewable in the admin, never editable."""
-
-    def has_add_permission(self, request, obj=None):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
 
 
 class ItemCompletionInline(ReadOnlyAdminMixin, admin.TabularInline):

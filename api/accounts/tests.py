@@ -130,3 +130,22 @@ class AccessTests(APITestCase):
 
     def test_manager_cannot_reset_or_deactivate_at_another_location(self):
         self.assert_manager_cannot_touch(self.outsider)
+
+    def test_django_admin_can_give_a_user_a_location(self):
+        boss = User.objects.create_superuser(phone="+16476852753", password=PIN)
+        self.client.force_login(boss)
+        path = f"/admin/accounts/user/{boss.pk}/change/"
+        form = self.client.get(path).context["adminform"].form
+        data = {k: v for k, v in form.initial.items() if v not in (None, False, [])}
+        joined = form.initial["date_joined"]
+        data.update({
+            "date_joined_0": joined.date(),
+            "date_joined_1": joined.time().replace(microsecond=0),
+            "last_login_0": "", "last_login_1": "",
+            "location_links-TOTAL_FORMS": 1,
+            "location_links-INITIAL_FORMS": 0,
+            "location_links-0-location": self.here.pk,
+            "location_links-0-is_primary": "on",
+        })
+        self.assertEqual(self.client.post(path, data).status_code, 302)
+        self.assertEqual(boss.location_links.get().location, self.here)

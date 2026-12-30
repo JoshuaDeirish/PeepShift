@@ -1,7 +1,7 @@
-from django.contrib.auth import get_user_model
 from django.db.models import OuterRef, Subquery
 from rest_framework import serializers
 
+from accounts.serializers import UserNameSerializer
 from core.utils import business_date_for
 
 from .models import (
@@ -102,12 +102,6 @@ class ChecklistStartRunSerializer(serializers.Serializer):
             business_date=business_date,
             defaults={"version": version},
         )
-
-
-class UserNameSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = get_user_model()
-        fields = ("id", "first_name", "last_name")
 
 
 class ItemCompletionSerializer(serializers.ModelSerializer):

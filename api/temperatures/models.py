@@ -30,8 +30,16 @@ class Equipment(models.Model):
             )
         ]
 
+    def is_out_of_range(self, temperature):
+        return not self.min_temp <= temperature <= self.max_temp
+
     def __str__(self):
         return self.name
+
+
+class ReadingPeriod(models.TextChoices):
+    MORNING = "morning", "Morning"
+    NIGHT = "night", "Night"
 
 
 class TemperatureReading(models.Model):
@@ -42,6 +50,9 @@ class TemperatureReading(models.Model):
         Equipment, on_delete=models.PROTECT, related_name="readings"
     )
     temperature = models.DecimalField(max_digits=5, decimal_places=2)
+    period = models.CharField(max_length=16, choices=ReadingPeriod.choices)
+    # Stored, not computed: changing a limit must not rewrite past readings.
+    is_out_of_range = models.BooleanField(editable=False)
     business_date = models.DateField()
     recorded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -50,19 +61,21 @@ class TemperatureReading(models.Model):
     )
     recorded_at = models.DateTimeField(auto_now_add=True)
     corrective_action = models.TextField(blank=True)
+    # Set when a correction replaces this reading; the row is never deleted.
+    superseded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ("-business_date", "-recorded_at")
         indexes = [
             models.Index(fields=("equipment", "business_date")),
         ]
-
-    @property
-    def is_out_of_range(self):
-        return (
-            self.temperature < self.equipment.min_temp
-            or self.temperature > self.equipment.max_temp
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=("equipment", "business_date", "period"),
+                condition=models.Q(superseded_at__isnull=True),
+                name="unique_current_reading_per_equipment_per_period",
+            )
+        ]
 
     def __str__(self):
         return f"{self.equipment} — {self.temperature}"

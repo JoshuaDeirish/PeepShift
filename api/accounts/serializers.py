@@ -85,6 +85,14 @@ class ChangePinSerializer(serializers.Serializer):
         user.save(update_fields=["password", "must_change_pin"])
         return user
 
+class UserNameSerializer(serializers.ModelSerializer):
+    """How a person is shown to coworkers: never their phone number."""
+
+    class Meta:
+        model = User
+        fields = ("id", "first_name", "last_name")
+
+
 class UserSerializer(serializers.ModelSerializer):
     phone = serializers.CharField()
     locations = serializers.SerializerMethodField()
